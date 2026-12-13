@@ -14,10 +14,12 @@ import Support from './components/Support';
 import StatusBar from './components/StatusBar';
 import ErrorLogControls from './components/ErrorLogControls';
 import CrashReportModal from './components/CrashReportModal';
+import CookieBanner from './components/CookieBanner';
 import { APIProvider, useAPI } from './contexts/APIContext';
 import { PowerProvider, usePower, usePowerEvents, useHibernationRecovery } from './contexts/PowerContext';
 import { activityTracker } from './utils/activityTracker';
 import { logger } from './utils/errorLogger'; // Initialize global error handlers
+import { trackPageView } from './utils/analytics';
 import appConfig from './config/appConfig.json';
 import packageInfo from '../../package.json';
 import logoImage from './assets/logo.png';
@@ -192,6 +194,7 @@ function App() {
           hasCredentials={!!hasCredentials}
           isLoading={isLoading}
         />
+        <CookieBanner />
       </APIProvider>
     </PowerProvider>
   );
@@ -230,6 +233,14 @@ function AppContent({
   const { simulateSystemResume } = usePower();
 
   const [currentScreen, setCurrentScreen] = useState<'login' | 'main' | 'batch' | 'search' | 'recent-media' | 'preferences' | 'update' | 'info' | 'credits' | 'help' | 'support'>('main');
+  const initialScreenRef = useRef(true);
+  useEffect(() => {
+    if (initialScreenRef.current) {
+      initialScreenRef.current = false;
+      return;
+    }
+    trackPageView(currentScreen);
+  }, [currentScreen]);
   const [forceShowSetup, setForceShowSetup] = useState(false);
   const [pendingBatchFiles, setPendingBatchFiles] = useState<string[]>([]);
   const [pendingMainFile, setPendingMainFile] = useState<string | null>(null);

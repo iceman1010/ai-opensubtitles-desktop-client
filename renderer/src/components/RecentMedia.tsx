@@ -4,6 +4,7 @@ import { useAPI } from '../contexts/APIContext';
 import { UncontrolledTreeEnvironment, StaticTreeDataProvider, Tree, TreeItem, TreeItemIndex } from 'react-complex-tree';
 import 'react-complex-tree/lib/style-modern.css';
 import { logger } from '../utils/errorLogger';
+import { track } from '../utils/analytics';
 import SubtitlePreviewModal from './SubtitlePreviewModal';
 
 interface RecentMediaItem {
@@ -159,6 +160,7 @@ function RecentMedia({ setAppProcessing, isVisible = true, config, onConfigUpdat
         const savedPath = await window.electronAPI.saveFile(result.content, fileName);
         if (savedPath) {
           logger.info('RECENT_MEDIA', `File downloaded successfully: ${savedPath}`);
+          track('result_downloaded', { source: 'dashboard' });
           // Success message following app pattern
           setAppProcessing(true, `Downloaded ${fileName} successfully!`);
           setTimeout(() => {
@@ -217,7 +219,10 @@ function RecentMedia({ setAppProcessing, isVisible = true, config, onConfigUpdat
 
   const handlePreviewDownload = useCallback(async () => {
     if (previewContent && previewFileName) {
-      await window.electronAPI?.saveFile(previewContent, previewFileName);
+      const savedPath = await window.electronAPI?.saveFile(previewContent, previewFileName);
+      if (savedPath) {
+        track('result_downloaded', { source: 'dashboard_preview' });
+      }
     }
   }, [previewContent, previewFileName]);
 

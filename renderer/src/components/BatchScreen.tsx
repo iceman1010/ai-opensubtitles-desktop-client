@@ -10,6 +10,7 @@ import { generateFilename } from '../utils/filenameGenerator';
 import * as fileFormatsConfig from '../../../shared/fileFormats.json';
 import SubtitlePreviewModal from './SubtitlePreviewModal';
 import QualityReportModal from './QualityReportModal';
+import { track, fileExtension } from '../utils/analytics';
 
 // Cache for file type checks to avoid repeated calculations
 const fileTypeCache = new Map<string, { isVideo: boolean; isAudio: boolean; isSubtitle: boolean; timestamp: number }>();
@@ -1043,7 +1044,10 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
 
   const handlePreviewDownload = useCallback(async () => {
     if (previewContent && previewFileName) {
-      await window.electronAPI?.saveFile(previewContent, previewFileName);
+      const savedPath = await window.electronAPI?.saveFile(previewContent, previewFileName);
+      if (savedPath) {
+        track('result_downloaded', { source: 'job_preview' });
+      }
     }
   }, [previewContent, previewFileName]);
 
@@ -1062,7 +1066,10 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
       const result = await window.electronAPI?.readTextFile(filePath);
       if (result?.content) {
         const baseName = filePath.split(/[/\\]/).pop() || filePath;
-        await window.electronAPI?.saveFile(result.content, baseName);
+        const savedPath = await window.electronAPI?.saveFile(result.content, baseName);
+        if (savedPath) {
+          track('result_downloaded', { source: 'job_page' });
+        }
       }
     } catch (error: any) {
       logger.error('BatchScreen', 'Download: failed to read/save output file:', error);
@@ -1136,6 +1143,10 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
     }
 
     const fileType = isSubtitleFile(fileName) ? 'translation' : 'transcription';
+    track('file_selected', {
+      file_format: fileExtension(fileName),
+      job_type: fileType === 'transcription' ? 'transcribe' : 'translate',
+    });
     logger.debug(3, 'BatchScreen', 'BatchScreen: File type detection:', {
       fileName,
       isSubtitle: isSubtitleFile(fileName),
@@ -1551,11 +1562,13 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
         ? transcriptionLangsMap[batchSettings.transcriptionModel]
         : undefined;
 
+      const transcriptionLang = resolveLanguageForApi(
+        file.selectedSourceLanguage || file.detectedLanguage?.ISO_639_1,
+        transcriptionApiLanguages
+      );
+
       const transcriptionInitResult = await initiateTranscription(fileToProcess, {
-        language: resolveLanguageForApi(
-          file.selectedSourceLanguage || file.detectedLanguage?.ISO_639_1,
-          transcriptionApiLanguages
-        ),
+        language: transcriptionLang,
         api: batchSettings.transcriptionModel,
         returnContent: true
       });
@@ -1568,6 +1581,13 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
       }
       throw initiationError;
     }
+
+    const transcriptionSubmittedAt = Date.now();
+    track('job_submitted', {
+      job_type: 'transcribe',
+      model: batchSettings.transcriptionModel,
+      language: transcriptionLang || '',
+    });
 
     // Step 2: Poll for transcription completion
     let transcriptionResult;
@@ -1592,6 +1612,12 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
       throw new Error('No correlation ID received for transcription');
     }
 
+    track('job_completed', {
+      job_type: 'transcribe',
+      credits_spent: typeof transcriptionResult.data?.total_price === 'number' ? transcriptionResult.data.total_price : 0,
+      duration_s: Math.max(0, Math.round((Date.now() - transcriptionSubmittedAt) / 1000)),
+    });
+
     let outputContent = transcriptionResult.translation || transcriptionResult.data?.return_content;
     
     // Step 3: Translation (if chaining enabled)
@@ -1609,11 +1635,13 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
       
       const translationApiLanguages = contextTranslationInfo?.languages[batchSettings.translationModel];
 
+      const chainSourceLang = resolveLanguageForApi(
+        file.selectedSourceLanguage || file.detectedLanguage?.ISO_639_1,
+        translationApiLanguages
+      );
+
       const translationInitResult = await initiateTranslation(tempFileName, {
-        translateFrom: resolveLanguageForApi(
-          file.selectedSourceLanguage || file.detectedLanguage?.ISO_639_1,
-          translationApiLanguages
-        ),
+        translateFrom: chainSourceLang,
         translateTo: batchSettings.targetLanguage,
         api: batchSettings.translationModel,
         returnContent: true
@@ -1627,6 +1655,14 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
         }
         throw initiationError;
       }
+
+      const chainSubmittedAt = Date.now();
+      track('job_submitted', {
+        job_type: 'translate',
+        model: batchSettings.translationModel,
+        source_lang: chainSourceLang || '',
+        target_lang: batchSettings.targetLanguage,
+      });
 
       // Poll for translation completion
       let translationResult;
@@ -1651,6 +1687,12 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
       } else {
         throw new Error('No correlation ID received for translation');
       }
+
+      track('job_completed', {
+        job_type: 'translate',
+        credits_spent: typeof translationResult.data?.total_price === 'number' ? translationResult.data.total_price : 0,
+        duration_s: Math.max(0, Math.round((Date.now() - chainSubmittedAt) / 1000)),
+      });
 
       outputContent = translationResult.translation || translationResult.data?.return_content;
       translationQuality = extractQualityData(translationResult?.data);
@@ -1710,11 +1752,13 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
 
     const standaloneTranslationApiLanguages = contextTranslationInfo?.languages[batchSettings.translationModel];
 
+    const standaloneSourceLang = resolveLanguageForApi(
+      file.selectedSourceLanguage || file.detectedLanguage?.ISO_639_1,
+      standaloneTranslationApiLanguages
+    );
+
     const translationInitResult = await initiateTranslation(file.path, {
-      translateFrom: resolveLanguageForApi(
-        file.selectedSourceLanguage || file.detectedLanguage?.ISO_639_1,
-        standaloneTranslationApiLanguages
-      ),
+      translateFrom: standaloneSourceLang,
       translateTo: batchSettings.targetLanguage,
       api: batchSettings.translationModel,
       returnContent: true
@@ -1728,6 +1772,14 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
       }
       throw initiationError;
     }
+
+    const standaloneSubmittedAt = Date.now();
+    track('job_submitted', {
+      job_type: 'translate',
+      model: batchSettings.translationModel,
+      source_lang: standaloneSourceLang || '',
+      target_lang: batchSettings.targetLanguage,
+    });
 
     // Step 2: Poll for completion or handle immediate result
     let translationResult;
@@ -1751,6 +1803,12 @@ const BatchScreen: React.FC<BatchScreenProps> = ({ config, setAppProcessing, sho
     } else {
       throw new Error('No correlation ID received for translation');
     }
+
+    track('job_completed', {
+      job_type: 'translate',
+      credits_spent: typeof translationResult.data?.total_price === 'number' ? translationResult.data.total_price : 0,
+      duration_s: Math.max(0, Math.round((Date.now() - standaloneSubmittedAt) / 1000)),
+    });
 
     // Save output
     const outputContent = translationResult.translation || translationResult.data?.return_content;

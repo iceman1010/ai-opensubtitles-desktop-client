@@ -9,6 +9,7 @@ import { SubtitleSearchResult } from './SubtitleCard';
 import SubtitlePreviewModal from './SubtitlePreviewModal';
 import DownloadQueueBar from './DownloadQueueBar';
 import { logger } from '../utils/errorLogger';
+import { track } from '../utils/analytics';
 
 interface SearchProps {
   setAppProcessing: (processing: boolean, task?: string) => void;
@@ -146,6 +147,10 @@ function Search({ setAppProcessing, showNotification }: SearchProps) {
         const fullPath = await window.electronAPI?.pathJoin(dirPath, sanitizedFileName);
         if (fullPath) {
           await window.electronAPI?.writeFileDirectly(content, fullPath);
+          track('subtitle_downloaded', {
+            source: 'search_results',
+            language: item.attributes.language || '',
+          });
         }
 
         completed++;
@@ -232,6 +237,12 @@ function Search({ setAppProcessing, showNotification }: SearchProps) {
         }
 
         setLastSearchParams(params);
+        track('search', {
+          search_term: params.query || '',
+          search_mode: 'subtitles',
+          search_language: params.languages || '',
+          result_count: response.data.total_count ?? dataArray.length,
+        });
       } else {
         logger.error('Search', 'Search failed', response.error);
         setSearchResults([]);
@@ -278,6 +289,12 @@ function Search({ setAppProcessing, showNotification }: SearchProps) {
         }
 
         setLastFeatureSearchParams(params);
+        track('search', {
+          search_term: params.query || '',
+          search_mode: 'features',
+          search_language: '',
+          result_count: response.data.total_count ?? (response.data.data?.length || 0),
+        });
       } else {
         logger.error('Search', 'Feature search failed', response.error);
         setFeatureResults([]);
@@ -348,6 +365,12 @@ function Search({ setAppProcessing, showNotification }: SearchProps) {
           const totalResults = response.data.total_count || dataArray.length || 0;
           setTotalPages(Math.ceil(totalResults / RESULTS_PER_PAGE));
         }
+        track('search', {
+          search_term: '',
+          search_mode: 'subtitles',
+          search_language: language || '',
+          result_count: response.data.total_count ?? dataArray.length,
+        });
       } else {
         logger.error('Search', 'File search failed', response.error);
         setSearchResults([]);
@@ -402,6 +425,11 @@ function Search({ setAppProcessing, showNotification }: SearchProps) {
 
         if (savedPath) {
           logger.info('Search', `Subtitle saved to: ${savedPath}`);
+          const matched = searchResults.find(r => r.attributes.files?.some(f => f.file_id === fileId));
+          track('subtitle_downloaded', {
+            source: 'search_results',
+            language: matched?.attributes.language || '',
+          });
 
           // Show quota info in status bar notification
           if (showNotification && remaining !== undefined) {
@@ -461,7 +489,10 @@ function Search({ setAppProcessing, showNotification }: SearchProps) {
 
   const handlePreviewDownload = async () => {
     if (previewContent && previewFileName) {
-      await window.electronAPI?.saveFile(previewContent, previewFileName);
+      const savedPath = await window.electronAPI?.saveFile(previewContent, previewFileName);
+      if (savedPath) {
+        track('subtitle_downloaded', { source: 'search_preview' });
+      }
     }
   };
 

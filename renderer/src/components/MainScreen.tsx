@@ -15,6 +15,7 @@ import { generateFilename } from '../utils/filenameGenerator';
 import * as fileFormatsConfig from '../../../shared/fileFormats.json';
 import SubtitlePreviewModal from './SubtitlePreviewModal';
 import QualityReportModal from './QualityReportModal';
+import { track, fileExtension } from '../utils/analytics';
 
 // Utility functions for file type checking
 const isVideoFile = (fileName: string): boolean => {
@@ -953,6 +954,10 @@ function MainScreen({ config, setAppProcessing, onNavigateToCredits, onNavigateT
     
     // Analyze the file for additional information
     if (processingType !== 'unknown') {
+      track('file_selected', {
+        file_format: fileExtension(filePath),
+        job_type: processingType === 'transcription' ? 'transcribe' : 'translate',
+      });
       analyzeSelectedFile(filePath);
     }
   };
@@ -1085,8 +1090,28 @@ function MainScreen({ config, setAppProcessing, onNavigateToCredits, onNavigateT
 
         throw new Error(detail);
       }
+
+      if (fileType === 'transcription') {
+        track('job_submitted', {
+          job_type: 'transcribe',
+          model: transcriptionOptions.model,
+          language: transcriptionOptions.language,
+        });
+      } else {
+        track('job_submitted', {
+          job_type: 'translate',
+          model: translationOptions.model,
+          source_lang: translationOptions.sourceLanguage,
+          target_lang: translationOptions.destinationLanguage,
+        });
+      }
       
       if (result.status === 'COMPLETED' && result.data) {
+        track('job_completed', {
+          job_type: fileType === 'transcription' ? 'transcribe' : 'translate',
+          credits_spent: typeof result.data.total_price === 'number' ? result.data.total_price : 0,
+          duration_s: 0,
+        });
         // Calculate credits used and create message
         let message = `${fileType === 'transcription' ? 'Transcription' : 'Translation'} completed successfully!`;
         if (typeof result.data.total_price === 'number' && result.data.total_price > 0) {
@@ -1234,6 +1259,11 @@ function MainScreen({ config, setAppProcessing, onNavigateToCredits, onNavigateT
         logger.debug(2, 'MainScreen', `${type} status check:`, result);
 
         if (result.status === 'COMPLETED' && result.data) {
+          track('job_completed', {
+            job_type: type === 'transcription' ? 'transcribe' : 'translate',
+            credits_spent: typeof result.data.total_price === 'number' ? result.data.total_price : 0,
+            duration_s: Math.max(0, Math.round((Date.now() - startTime) / 1000)),
+          });
           // Calculate credits used and create message
           let message = `${type === 'transcription' ? 'Transcription' : 'Translation'} completed successfully!`;
           if (typeof result.data.total_price === 'number' && result.data.total_price > 0) {
@@ -1419,6 +1449,7 @@ function MainScreen({ config, setAppProcessing, onNavigateToCredits, onNavigateT
       const savedPath = await window.electronAPI.saveFile(content, suggestedFullPath);
 
       if (savedPath) {
+        track('result_downloaded', { source: 'job_preview' });
         setStatusMessage({
           type: 'success',
           message: `File saved successfully: ${savedPath}`
